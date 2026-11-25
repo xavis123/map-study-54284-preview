@@ -754,7 +754,7 @@
     }
   });
 
-  /* ---------- researcher bar (?researcher=1) and preview line ---------- */
+  /* ---------- researcher bar (?researcher=1) ---------- */
 
   const jump = $('jump');
   screens.forEach((s, i) => {
@@ -767,9 +767,6 @@
   $('pcode').oninput = () => { R.participant = $('pcode').value.trim(); };
   $('hideBar').onclick = () => { $('researcher').hidden = true; };
   if (params.get('researcher') === '1') $('researcher').hidden = false;
-
-  // The study itself runs offline from the folder (file://). Opened from a web address it is the preview.
-  if (location.protocol === 'http:' || location.protocol === 'https:') $('preview').hidden = false;
 
   /* ---------- start ---------- */
 

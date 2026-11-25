@@ -31,18 +31,6 @@ button, input, textarea {
   outline-offset: 2px;
 }
 
-/* preview line, shown only when the page is opened from a web address (see study.js) */
-#preview {
-  padding: 6px 32px;
-  background: #f2f2f2;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 13px;
-}
-#preview[hidden] {
-  display: none;
-}
-
 /* researcher bar, only with ?researcher=1 */
 #researcher {
   display: flex;
