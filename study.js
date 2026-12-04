@@ -22,6 +22,41 @@
   const CFG = STUDY.config;                    // marked areas, rings and screen order (data/config.json)
   const META = STUDY.meta;                    // colour key stops, dot size classes, app build
   const W = 940, H = 620;                     // map frame of the app, in map units
+
+  /* Leave the states in config.json "hideStates" off every map (Nghi, 04/12/2026: no Tasmania).
+     Their areas and dots are removed from the scene, and so are the outlines and dashed lines that
+     belong to them: any path or line, other than an area or a dot, whose box overlaps the box of the
+     removed areas and is at most four times its size. The other outlines (the mainland, the strand guides)
+     never touch that box. This runs once, before anything reads the scenes. */
+  (function hideStates() {
+    const hide = new Set(CFG.hideStates || []);
+    if (!hide.size) return;
+    Object.values(SCENES).forEach(scene => {
+      const codes = Object.keys(scene.areas).filter(code => hide.has(scene.areas[code].state));
+      if (!codes.length) return;
+      const drop = new Set(codes);
+      const holder = document.createElement('div');
+      holder.style.cssText = 'position:absolute;left:-10000px;top:0;width:940px;height:620px;visibility:hidden';
+      holder.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${scene.svg}</svg>`;
+      document.body.appendChild(holder);
+      const root = holder.firstChild, origin = root.getBoundingClientRect();
+      const box = e => { const b = e.getBoundingClientRect();
+        return [b.left - origin.left, b.top - origin.top, b.right - origin.left, b.bottom - origin.top]; };
+      const gone = [...root.querySelectorAll('[data-code]')].filter(e => drop.has(e.dataset.code));
+      const u = gone.map(box).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+      const uArea = (u[2] - u[0]) * (u[3] - u[1]);
+      const extras = [...root.querySelectorAll('path:not([data-code]), line')].filter(e => {
+        const b = box(e);
+        const overlaps = b[0] <= u[2] + 2 && b[2] >= u[0] - 2 && b[1] <= u[3] + 2 && b[3] >= u[1] - 2;
+        return overlaps && (b[2] - b[0]) * (b[3] - b[1]) <= 4 * uArea;
+      });
+      [...gone, ...extras].forEach(e => e.remove());
+      scene.svg = root.innerHTML;
+      holder.remove();
+      codes.forEach(code => { delete scene.areas[code]; if (scene.beads) delete scene.beads[code]; });
+      scene.hidden = { states: [...hide], areas: codes.length, outlines: extras.length };
+    });
+  })();
   const CENTRE = [470, 330];                  // rough centre of the land in the map frame, before turning
 
   /* How the maps are turned (config.json "view"): rotate around the frame centre, then mirror left and right.
