@@ -31,8 +31,39 @@ button, input, textarea {
   outline-offset: 2px;
 }
 
+/* zoom: no touch-screen pinch zoom on the page (scrolling still works), and the cover shown while zoomed */
+html, body {
+  touch-action: pan-x pan-y;
+}
+#zoomCover {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.97);
+}
+#zoomCover[hidden] {
+  display: none;
+}
+#zoomCover .box {
+  max-width: 520px;
+  padding: 24px 32px;
+  border: 2px solid #1f2328;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 20px;
+  line-height: 1.5;
+}
+#zoomCover .box p {
+  margin: 0 0 10px;
+}
+
 /* researcher bar, only with ?researcher=1 */
 #researcher {
+  position: relative;
+  z-index: 1001;
   display: flex;
   flex-wrap: wrap;
   gap: 20px;
@@ -164,6 +195,37 @@ button, input, textarea {
 }
 #map.clicking {
   cursor: pointer;
+}
+#map.placing {
+  cursor: grab;
+}
+/* task 3 tray of circles */
+#tray {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 8px 0 4px;
+}
+.tray-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #bbbbbb;
+  background: var(--white);
+  border-radius: var(--radius);
+  padding: 6px;
+  cursor: grab;
+  font-size: 13px;
+  touch-action: none;
+}
+.tray-item.armed {
+  border: 2px solid #1d4ed8;
+  background: #eef2ff;
+}
+.tray-item:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 #tip {
   position: absolute;
@@ -491,4 +553,24 @@ textarea {
   .ckey .bar, .ckey .ticks, .ckey .ends {
     width: min(300px, calc(100vw - 40px));
   }
+}
+
+/* Demo v2: end question 1, one row per map. */
+.rategrid {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+.rategrid th, .rategrid td {
+  border-bottom: 1px solid #e2e8f0;
+  padding: 6px 4px;
+  text-align: center;
+}
+.rategrid tbody th {
+  text-align: left;
+  font-weight: 500;
+}
+.rategrid thead th {
+  font-weight: 600;
+  font-size: 12px;
 }

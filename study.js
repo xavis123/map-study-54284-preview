@@ -1,8 +1,11 @@
-/* Map reading study, Monash project 54284.
+/* Map reading study, Monash project 54284. DEMO V2, made 03/12/2026 for the supervisors, changed 04/12/2026
+   after their feedback (README.md, "Changes 04/12/2026"). Not for participants.
 
-   The page asks every question of "54284-Userstudy questions - example" on two maps of the same
-   data: the geographic choropleth and the necklace map (5 strands of dots). Both maps were exported
-   from the Unravelling-Australia-Eng app into data/study_data.js.
+   Three survey questions, then Part 1 (still maps: task 3, circles on the map, on both maps, and task 2, click the
+   place of a marked dot, on the map with dots), then Part 2 (task 1, compare A and B, on the four maps used with the
+   mouse, and task 2 on the two with dots), then six questions at the end. That is 18 answers a session.
+   The map order comes from the participant group, ?group=1 to 8. Every map is turned as config.json "view" says,
+   and nothing on screen names the country or its places until the last questions.
 
    Part 1 shows the two maps as still pictures. Part 2 shows four interactive maps, each map type
    with Way 1 (point at one area or dot) and with Way 2 (a circle around the mouse with a list).
@@ -19,8 +22,22 @@
   const CFG = STUDY.config;                    // marked areas, rings and screen order (data/config.json)
   const META = STUDY.meta;                    // colour key stops, dot size classes, app build
   const W = 940, H = 620;                     // map frame of the app, in map units
-  const CENTRE = [470, 330];                  // rough centre of Australia in the map frame
+  const CENTRE = [470, 330];                  // rough centre of the land in the map frame, before turning
+
+  /* How the maps are turned (config.json "view"): rotate around the frame centre, then mirror left and right.
+     VIEW maps a point of the app's map frame to where it shows on the page frame. */
+  const VIEW = (() => {
+    const v = CFG.view || {}, a = (v.rotate || 0) * Math.PI / 180, cx = W / 2, cy = H / 2;
+    let m = [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), 0, 0];
+    m[4] = cx - m[0] * cx - m[2] * cy;
+    m[5] = cy - m[1] * cx - m[3] * cy;
+    if (v.mirror) m = [-m[0], m[1], -m[2], m[3], W - m[4], m[5]];
+    m = m.map(x => Math.abs(x) < 1e-9 ? 0 : +x.toFixed(6));
+    return { m, attr: `matrix(${m.join(',')})`, apply: p => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]] };
+  })();
   const LENS_R = CFG.lensRadius || 10;        // Way 2 circle radius, in map units
+  const CIRCLE_R = [30, 50, 80];              // task 3 circle radii (small, medium, large), in map units
+  const CIRCLE_MAX = 3;                       // task 3: at most this many circles
   const LIST_DELAY_MS = 120;                  // the Way 2 list updates after the mouse rests this long
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const params = new URLSearchParams(location.search);
@@ -43,7 +60,7 @@
   // Milliseconds since the page opened, rounded.
   const now = () => Math.round(performance.now());
 
-  /* ---------- question text, copied word for word from the question file ---------- */
+  /* ---------- question text of demo v2 (study-design-review-0212.md, section 4.1) ---------- */
 
   const T = {
     skip: 'You can skip any question.',
@@ -53,45 +70,30 @@
       ['Yes', 'No']],
     s3: ['How often do you look at maps that show data, such as election maps or weather maps?',
       ['Often (daily to weekly)', 'Sometimes (monthly)', 'Rarely (a few times a year)', 'Never']],
-    s4: ['How well do you know the map of Australia, for example where the states and the big cities are?',
-      ['Very well', 'Quite well', 'A little', 'Not at all']],
-    q1: ['Two areas are marked with the letters A and B. Which one has the higher rate?',
+    t1: ['Two areas are marked with the letters A and B. Which one has the higher rate?',
       ['A', 'B', 'About the same', 'I cannot tell']],
-    q2: ['A ring is drawn around one big city. Look at the areas inside the ring. Can you see each one clearly?',
-      ['Yes, all of them', 'Only some of them', 'No']],
-    q3: ['Inside the ring, find the area with the highest rate. Put a cross on it.'],
-    q4: ['Look at the whole map. Find the area with the highest rate in Australia. Put a cross on it.'],
-    q5: ['Look at the whole map. Where are most of the areas with a rate above the Australian average?',
-      ['In and around the big cities', 'Along the coast, away from the big cities', 'Far from the coast',
-        'I cannot see a pattern']],
-    q6: ['One place on the map is marked with the letter C. Where do you think the dot for this place is? '
-      + 'Draw a ring around the dots that you think it is in. Keep the ring as small as you can.'],
-    q7: ['One dot is marked with the letter D. Where on the map do you think this dot comes from? '
-      + 'Draw a ring around the part of the map that you think it is in. Keep the ring as small as you can.'],
-    q8: ['On this map it was easy to tell where each area is in Australia.',
-      ['Strongly agree', 'Agree', 'Neither agree nor disagree', 'Disagree', 'Strongly disagree'],
-      'After each map, tell us how much you agree with this:'],
-    q9: ['Two areas are marked with the letters A and B. Which one has the higher rate?',
-      ['A', 'B', 'About the same', 'I cannot tell']],
-    q10: ['A ring is drawn around one big city. Find the area inside the ring with the highest rate and click on it.'],
-    q11: ['One place on the map is marked with the letter C. Find the dot for this place and click on it.'],
-    q12: ['One dot is marked with the letter D. Click on the place on the map that this dot belongs to.'],
-    q13: ['Compared with the still maps in Part 1, how fast could you find the answers when you used the mouse?',
-      ['Much faster', 'A bit faster', 'About the same', 'A bit slower', 'Much slower']],
-    q14: ['Which way of using the mouse helped you more?',
+    t2: ['One dot is marked with the letter D. Click on the place on the map that this dot belongs to.'],
+    t3: ['Look at the whole map. Where are most of the areas with a rate above the average? '
+      + 'Drag circles onto those parts of the map. You can use up to three circles.'],
+    e1: ['How easy was it to answer the questions on each map?',
+      ['Very hard', 'Hard', 'Neither', 'Easy', 'Very easy']],
+    e2: ['Which way of using the mouse helped you more?',
       ['Way 1, pointing at one dot or area', 'Way 2, the circle around the mouse', 'Both helped the same',
         'Neither helped']],
-    q15: ['Put the maps in order, from the one you like most to the one you like least.'],
-    q16: ['Which map looks best to you?'],
-    q17: ['Is there anything about the maps, or the two ways of using the mouse, that you want to tell us?']
+    e3: ['Put the two kinds of map in order, from the one you like most to the one you like least.'],
+    e4: ['Did any of the maps remind you of a real place? If yes, which one?'],
+    e5: ['How well do you know the map of Australia, for example where the states and the big cities are?',
+      ['Very well', 'Quite well', 'A little', 'Not at all']],
+    e6: ['Is there anything about the maps, or the two ways of using the mouse, that you want to tell us?']
   };
 
   const P1_INTRO = [
-    'You will see the same data on two maps, one map at a time. Each map shows areas of Australia. '
-      + 'The colour of an area shows if its cancer rate is higher or lower than the Australian average. '
+    'You will see the same data on two maps, one map at a time. Each map shows the areas of one country. '
+      + 'The colour of an area shows if its cancer rate is higher or lower than the average of all areas. '
       + 'We will not ask about your own health.',
-    'In this part each map is a still picture. To answer, you pick one of the answers, or you draw on the map '
-      + 'with the digital pen or the mouse. In Part 2 you will use four maps with the mouse.',
+    'In this part each map is a still picture. To answer, you pick one of the answers, click on the map, '
+      + 'or place circles on the map. '
+      + 'In Part 2 you will use four maps with the mouse.',
     'On some maps the small areas are also drawn as round dots outside the map. The colour of a dot shows the '
       + 'rate of its area. A bigger dot means more people live there. A letter or the ring can be on the dots. '
       + 'Then the question is about those dots.',
@@ -114,7 +116,22 @@
   const MAP_NAME = { choropleth: 'Map with areas only', necklace: 'Map with dots around the coast' };
   const LENS_HINT = '<div class="lh">Move the mouse over the map. The areas inside the circle are listed here.</div>';
 
-  /* ---------- the list of screens, built from config.json ---------- */
+  /* ---------- the list of screens, built from config.json and the participant group ---------- */
+
+  /* Order group 1 to 8, from ?group= in the address (the researcher bar sets it). Groups 1 to 4 use the
+     four rows of a balanced Latin square for Part 2, groups 5 to 8 use the same rows with the Part 1
+     order turned round, so every Part 2 order meets both Part 1 orders. */
+  const GROUP = Math.min(8, Math.max(1, parseInt(params.get('group'), 10) || 1));
+  const LATIN = [
+    ['choro_way1', 'choro_way2', 'neck_way1', 'neck_way2'],
+    ['choro_way2', 'neck_way2', 'choro_way1', 'neck_way1'],
+    ['neck_way1', 'choro_way1', 'neck_way2', 'choro_way2'],
+    ['neck_way2', 'neck_way1', 'choro_way2', 'choro_way1']
+  ];
+  const row = (GROUP - 1) % 4;
+  const choroFirst = (row % 2 === 0) !== (GROUP > 4);
+  const P1_ORDER = choroFirst ? ['choropleth', 'necklace'] : ['necklace', 'choropleth'];
+  const P2_ORDER = LATIN[row];
 
   const screens = [];
   const add = screen => { screens.push(screen); return screen; };
@@ -125,92 +142,92 @@
     { letter: 'B', code: set.B, on: 'place', turn: 30 }
   ];
 
-  // Start screen and the four survey questions.
+  // Start screen and the three survey questions. The fourth, about knowing the map of Australia, is asked at the
+  // end, so it does not tell people which country the turned maps show (Nghi, 04/12/2026).
   add({
     id: 'start', part: 'Welcome', type: 'info', title: 'Map reading study',
     body: [
       'Thank you for taking part.',
-      'In this study you look at maps of Australia and answer short questions. First there are four '
+      'In this study you look at maps and answer short questions. First there are three '
         + 'questions about you. Then Part 1 has still maps and Part 2 has maps you use with the mouse.',
       T.skip,
       'Press Next when you are ready.'
     ]
   });
-  ['s1', 's2', 's3', 's4'].forEach((key, i) => add({
-    id: key, part: 'Preliminary survey', qnum: 'Question ' + (i + 1) + ' of 4',
+  ['s1', 's2', 's3'].forEach((key, i) => add({
+    id: key, part: 'Preliminary survey', qnum: 'Question ' + (i + 1) + ' of 3',
     type: 'choice', q: key, text: T[key][0], options: T[key][1]
   }));
 
-  // Part 1: each still map gets questions 1 to 3 twice, then 4 and 5, then 6 and 7 if it has dots, then 8.
+  // Task 1 (compare A and B) on the maps used with the mouse, task 2 (dot to place) on maps with dots, task 3 (pattern) on still maps.
+  const t1 = (base, id, set) => add({ ...base, id, q: 't1', type: 'choice', text: T.t1[0], options: T.t1[1],
+    marks: abMarks(set), truth: set.answer });
+  const t2 = (base, id, code) => add({ ...base, id, q: 't2', type: 'click', want: 'place', text: T.t2[0],
+    marks: [{ letter: 'D', code, on: 'bead', turn: 0 }], truth: code });
+  // Task 3: the participant places up to three circles on the map (supervisors, 04/12/2026).
+  const t3 = (base, id) => add({ ...base, id, q: 't3', type: 'circles', text: T.t3[0] });
+
+  // Part 1: each still map once, in the order of the group.
   const P1_PART = 'Part 1: Still maps';
   add({ id: 'p1-intro', part: P1_PART, type: 'info', title: P1_PART, body: P1_INTRO });
   const P1 = CFG.part1;
-  P1.order.forEach((kind, mapIndex) => {
+  P1_ORDER.forEach((kind, mapIndex) => {
     const m = P1.maps[kind];
     const short = kind === 'choropleth' ? 'choro' : 'neck';
-    const base = { part: P1_PART, map: kind, way: 0, mapTitle: 'Still map ' + (mapIndex + 1) + ' of ' + P1.order.length };
-    m.sets.forEach((set, setIndex) => {
-      const tag = 'ab'[setIndex];
-      const ring = m.rings[setIndex];
-      add({ ...base, id: `p1-${short}-q1${tag}`, q: 'q1', type: 'choice', text: T.q1[0], options: T.q1[1],
-        marks: abMarks(set), truth: set.answer });
-      add({ ...base, id: `p1-${short}-q2${tag}`, q: 'q2', type: 'choice', text: T.q2[0], options: T.q2[1], ring });
-      add({ ...base, id: `p1-${short}-q3${tag}`, q: 'q3', type: 'draw', text: T.q3[0], ring, truth: ring.highest });
-    });
-    add({ ...base, id: `p1-${short}-q4`, q: 'q4', type: 'draw', text: T.q4[0] });
-    add({ ...base, id: `p1-${short}-q5`, q: 'q5', type: 'choice', text: T.q5[0], options: T.q5[1] });
-    if (kind === 'necklace') {
-      add({ ...base, id: `p1-${short}-q6`, q: 'q6', type: 'draw', text: T.q6[0],
-        marks: [{ letter: 'C', code: m.C, on: 'place', turn: 0 }], truth: m.C });
-      add({ ...base, id: `p1-${short}-q7`, q: 'q7', type: 'draw', text: T.q7[0],
-        marks: [{ letter: 'D', code: m.D, on: 'bead', turn: 0 }], truth: m.D });
-    }
-    add({ ...base, id: `p1-${short}-q8`, q: 'q8', type: 'scale', text: T.q8[0], options: T.q8[1] });
+    const base = { part: P1_PART, map: kind, way: 0, mapId: 'still_' + short,
+      mapTitle: 'Still map ' + (mapIndex + 1) + ' of ' + P1_ORDER.length };
+    // No task 1 on the still maps: by then people almost know the question (supervisors, 04/12/2026).
+    if (kind === 'necklace') t2(base, `p1-${short}-t2`, m.D);
+    t3(base, `p1-${short}-t3`);
   });
 
-  // Part 2: an intro screen per map that says which way it uses, then questions 9, 10, 11 and 12 (dots only), 8.
+  // Part 2: an intro screen per map that says which way it uses, then task 1, and task 2 on maps with dots.
   const P2_PART = 'Part 2: Maps you use with the mouse';
   add({ id: 'p2-intro', part: P2_PART, type: 'info', title: P2_PART, body: P2_INTRO });
   const P2 = CFG.part2;
-  P2.order.forEach((mapId, mapIndex) => {
+  P2_ORDER.forEach((mapId, mapIndex) => {
     const m = P2.maps[mapId];
     const dots = m.kind === 'necklace';
-    const mapLabel = `Map ${mapIndex + 1} of ${P2.order.length}`;
-    const base = { part: P2_PART, map: m.kind, way: m.way, mapTitle: `${mapLabel}, Way ${m.way}` };
+    const mapLabel = `Map ${mapIndex + 1} of ${P2_ORDER.length}`;
+    const base = { part: P2_PART, map: m.kind, way: m.way, mapId, mapTitle: `${mapLabel}, Way ${m.way}` };
     const wayText = m.way === 1 ? [WAY1, dots ? WAY1_DOTS : null] : [WAY2, dots ? WAY2_DOTS : null];
     add({ ...base, id: `p2-${mapId}-intro`, type: 'info', title: `${mapLabel} uses Way ${m.way}`,
       body: [...wayText.filter(Boolean), 'Try it on the map now. Press Next when you are ready for the questions.'] });
-    add({ ...base, id: `p2-${mapId}-q9`, q: 'q9', type: 'choice', text: T.q9[0], options: T.q9[1],
-      marks: abMarks(m.set), truth: m.set.answer });
-    add({ ...base, id: `p2-${mapId}-q10`, q: 'q10', type: 'click', want: 'any', text: T.q10[0],
-      ring: m.ring, truth: m.ring.highest });
-    if (dots) {
-      add({ ...base, id: `p2-${mapId}-q11`, q: 'q11', type: 'click', want: 'bead', text: T.q11[0],
-        marks: [{ letter: 'C', code: m.C, on: 'place', turn: 0 }], truth: m.C });
-      add({ ...base, id: `p2-${mapId}-q12`, q: 'q12', type: 'click', want: 'place', text: T.q12[0],
-        marks: [{ letter: 'D', code: m.D, on: 'bead', turn: 0 }], truth: m.D });
-    }
-    add({ ...base, id: `p2-${mapId}-q8`, q: 'q8', type: 'scale', text: T.q8[0], options: T.q8[1] });
+    t1(base, `p2-${mapId}-t1`, m.set);
+    if (dots) t2(base, `p2-${mapId}-t2`, m.D);
   });
 
   // Questions asked once at the end, then the last screen.
   const END_PART = 'At the end';
-  const mapKinds = P1.order;
-  add({ id: 'end-q13', part: END_PART, q: 'q13', type: 'choice', text: T.q13[0], options: T.q13[1] });
-  add({ id: 'end-q14', part: END_PART, q: 'q14', type: 'choice', text: T.q14[0], options: T.q14[1] });
-  add({ id: 'end-q15', part: END_PART, q: 'q15', type: 'rank', text: T.q15[0], items: mapKinds });
-  add({ id: 'end-q16', part: END_PART, q: 'q16', type: 'pickmap', text: T.q16[0], items: mapKinds });
-  add({ id: 'end-q17', part: END_PART, q: 'q17', type: 'text', text: T.q17[0] });
+  const RATE_ROWS = [
+    ['still_choro', 'Still map with areas only'],
+    ['still_neck', 'Still map with dots around the coast'],
+    ['choro_way1', 'Map with areas only, Way 1'],
+    ['choro_way2', 'Map with areas only, Way 2'],
+    ['neck_way1', 'Map with dots, Way 1'],
+    ['neck_way2', 'Map with dots, Way 2']
+  ];
+  add({ id: 'end-rate', part: END_PART, q: 'e1', type: 'rategrid', text: T.e1[0], options: T.e1[1], rows: RATE_ROWS });
+  add({ id: 'end-way', part: END_PART, q: 'e2', type: 'choice', text: T.e2[0], options: T.e2[1] });
+  add({ id: 'end-rank', part: END_PART, q: 'e3', type: 'rank', text: T.e3[0], items: ['choropleth', 'necklace'] });
+  add({ id: 'end-place', part: END_PART, q: 'e4', type: 'text', text: T.e4[0] });
+  add({ id: 'end-know', part: END_PART, q: 'e5', type: 'choice', text: T.e5[0], options: T.e5[1] });
+  add({ id: 'end-comment', part: END_PART, q: 'e6', type: 'text', text: T.e6[0] });
   add({ id: 'done', part: 'Finished', type: 'done' });
 
-  // Question number shown on screen and stored in the results, from the key used in T.
-  const qNumber = {};
-  for (let n = 1; n <= 17; n++) qNumber['q' + n] = n;
+  // Label shown above each question and stored in the results.
+  const qNumber = { t1: 'Task 1', t2: 'Task 2', t3: 'Task 3',
+    e1: 'End question 1 of 6', e2: 'End question 2 of 6', e3: 'End question 3 of 6',
+    e4: 'End question 4 of 6', e5: 'End question 5 of 6', e6: 'End question 6 of 6' };
 
   /* ---------- the results record ---------- */
 
   const R = {
     study: '54284',
+    version: 'demo v2',
+    group: GROUP,
+    part1Order: P1_ORDER,
+    part2Order: P2_ORDER,
     participant: '',
     started: new Date().toISOString(),
     finished: null,
@@ -228,14 +245,18 @@
 
   // The response record of a screen, made the first time the screen is shown.
   const rec = s => R.responses[s.id] || (R.responses[s.id] = {
-    id: s.id, part: s.part, map: s.map || null, way: s.way || 0,
+    id: s.id, part: s.part, map: s.map || null, mapId: s.mapId || null, way: s.way || 0,
     question: s.q ? qNumber[s.q] || s.q : null,
-    answer: null, strokes: [], clicks: [], pointer: [], ms: 0, visits: 0
+    answer: null, strokes: [], clicks: [], pointer: [], ms: 0, visits: 0,
+    ...(s.type === 'circles' ? { circles: [], inside: [], events: [] } : {})
   });
 
   /* ---------- map drawing ---------- */
 
   const svg = $('map');
+  const gXf = $('xf');          // base and highlights, turned as config.json "view" says
+  $('xf').setAttribute('transform', VIEW.attr);
+  $('xfInk').setAttribute('transform', VIEW.attr);
   const gBase = $('base');      // the map as the app drew it
   const gHi = $('hilite');      // Way 1 and Way 2 highlights
   const gMarks = $('marks');    // rings and letters
@@ -252,6 +273,9 @@
     scene = SCENES[kind];
     gBase.innerHTML = scene.svg;
     gBase.querySelectorAll('path[data-area]').forEach(area => area.removeAttribute('pointer-events'));
+    // The app draws the land of the necklace map at half strength. Here it is drawn at full strength,
+    // so an area and its dot show the same colour (supervisors, 04/12/2026).
+    if (kind === 'necklace') gBase.querySelectorAll('path[data-area]').forEach(area => area.setAttribute('fill-opacity', '1'));
   }
 
   // Mouse position on the page turned into map units.
@@ -259,13 +283,19 @@
     const pt = svg.createSVGPoint();
     pt.x = ev.clientX;
     pt.y = ev.clientY;
-    const q = pt.matrixTransform(svg.getScreenCTM().inverse());
+    const q = pt.matrixTransform(gXf.getScreenCTM().inverse());   // back to the app's map frame, before turning
     return [q.x, q.y];
   };
   const anchor = code => scene.areas[code].anchor;                          // centre of an area
   const beadXY = code => [scene.beads[code].x, scene.beads[code].y];        // centre of a dot
+  /* Real area names are not shown, so the map cannot be recognised by them. Every area is "Area n",
+     n in the order of the area codes, the same number on every map. */
+  const AREA_NO = {};
+  [...new Set([...Object.keys(SCENES.choropleth.areas), ...Object.keys(SCENES.necklace.areas)])].sort()
+    .forEach((code, i) => { AREA_NO[code] = i + 1; });
+  const areaLabel = code => 'Area ' + AREA_NO[code];
   const rateText = a => a.sir == null ? 'No data published for this area'
-    : `Rate: ${a.sir.toFixed(2)} times the Australian average`;
+    : `Rate: ${a.sir.toFixed(2)} times the average of all areas`;
 
   /* Code of the area under the mouse, or null. */
   function areaAt(ev) {
@@ -301,8 +331,10 @@
 
     // For each letter: its target point, the direction away from it, and the direction along the coast.
     const marks = (s.marks || []).map(m => {
-      const target = m.on === 'bead' ? beadXY(m.code) : anchor(m.code);
-      let dx = target[0] - CENTRE[0], dy = target[1] - CENTRE[1];
+      // Letters are drawn on the page frame, so the map point goes through the turn first.
+      const target = VIEW.apply(m.on === 'bead' ? beadXY(m.code) : anchor(m.code));
+      const centre = VIEW.apply(CENTRE);
+      let dx = target[0] - centre[0], dy = target[1] - centre[1];
       const len = Math.hypot(dx, dy) || 1;
       dx /= len;
       dy /= len;
@@ -329,13 +361,15 @@
       // The pointer line starts at the edge of the letter box, not its centre.
       const d = Math.hypot(t[0] - lx, t[1] - ly) || 1;
       const ex = lx + (t[0] - lx) * (11 / d), ey = ly + (t[1] - ly) * (11 / d);
-      el('line', { x1: ex, y1: ey, x2: t[0], y2: t[1], stroke: '#fff', 'stroke-width': 3 }, g);
-      el('line', { x1: ex, y1: ey, x2: t[0], y2: t[1], stroke: '#1f2328', 'stroke-width': 1.2 }, g);
+      // On a place the white edge of the line stops 4 units short, and there is no dot at the end,
+      // so nothing covers the small area the line points to (supervisors, 04/12/2026).
+      const hx = t[0] + (ex - t[0]) * Math.min(1, 4 / d), hy = t[1] + (ey - t[1]) * Math.min(1, 4 / d);
+      const halo = m.on === 'bead' ? [t[0], t[1]] : [hx, hy];
+      el('line', { x1: ex, y1: ey, x2: halo[0], y2: halo[1], stroke: '#fff', 'stroke-width': 3 }, g);
+      el('line', { x1: ex, y1: ey, x2: t[0], y2: t[1], stroke: '#1f2328', 'stroke-width': 1.2, 'data-tip': '1' }, g);
       if (m.on === 'bead') {
         const r = scene.beads[m.code].r + 2.5;
         el('circle', { cx: t[0], cy: t[1], r, fill: 'none', stroke: '#1f2328', 'stroke-width': 1.5 }, g);
-      } else {
-        el('circle', { cx: t[0], cy: t[1], r: 2.2, fill: '#1f2328', stroke: '#fff', 'stroke-width': 1 }, g);
       }
       el('rect', { x: lx - 10, y: ly - 10, width: 20, height: 20, rx: 3, fill: '#fff', stroke: '#1f2328',
         'stroke-width': 1.4 }, g);
@@ -352,11 +386,11 @@
     const pct = v => ((v - lo) / (hi - lo) * 100).toFixed(2) + '%';
     const gradient = 'linear-gradient(to right,' + stops.map(([v, c]) => `${c} ${pct(v)}`).join(',') + ')';
     let html = '<div class="ckey">'
-      + '<div>Colour: cancer rate compared with the Australian average</div>'
+      + '<div>Colour: cancer rate compared with the average of all areas</div>'
       + `<div class="bar" style="background:${gradient}"></div>`
       + '<div class="ticks">'
       + `<span style="left:0;transform:none">${lo.toFixed(2)}</span>`
-      + `<span style="left:${pct(1)}">1.00 = Australian average</span>`
+      + `<span style="left:${pct(1)}">1.00 = average</span>`
       + `<span style="left:100%;transform:translateX(-100%)">${hi.toFixed(2)}</span>`
       + '</div>'
       + '<div class="ends"><span>Lower than average</span><span>Higher than average</span></div>'
@@ -399,7 +433,7 @@
 
   /* Show the name and rate of an area next to the mouse, kept inside the map box. */
   function showTip(ev, a) {
-    tip.innerHTML = `<b>${esc(a.name)}</b>${esc(rateText(a))}`;
+    tip.innerHTML = `<b>${esc(areaLabel(a.code))}</b>${esc(rateText(a))}`;
     tip.hidden = false;
     const box = $('mapWrap').getBoundingClientRect();
     let x = ev.clientX - box.left + 16, y = ev.clientY - box.top + 14;
@@ -457,7 +491,7 @@
     const rate = a => a.sir == null ? -1 : a.sir;
     const picked = Object.values(scene.areas)
       .filter(a => a.anchor && Math.hypot(a.anchor[0] - p[0], a.anchor[1] - p[1]) <= LENS_R)
-      .sort((x, y) => rate(y) - rate(x) || x.name.localeCompare(y.name));
+      .sort((x, y) => rate(y) - rate(x) || x.code.localeCompare(y.code));
 
     if (sceneKind === 'necklace') {
       const pickedCodes = new Set(picked.map(a => a.code));
@@ -490,7 +524,7 @@
     if (picked.length) {
       const plural = picked.length > 1 ? 's' : '';
       const rows = picked.map(a => `<li data-code="${a.code}"><i style="background:${a.fill}"></i>`
-        + `<span>${esc(a.name)}</span><b>${a.sir == null ? 'no data' : a.sir.toFixed(2)}</b></li>`).join('');
+        + `<span>${esc(areaLabel(a.code))}</span><b>${a.sir == null ? 'no data' : a.sir.toFixed(2)}</b></li>`).join('');
       list.innerHTML = `<div class="lh">${picked.length} area${plural} in the circle, highest rate first</div><ol>${rows}</ol>`;
     } else if (list.querySelector('li')) {
       // The circle is empty (for example over the sea): keep the last list so it can still be read.
@@ -526,6 +560,8 @@
   /* Draw again the lines of the current screen, and a blue ring on its last click. */
   function inkRedraw(s) {
     gInk.innerHTML = '';
+    (rec(s).circles || []).forEach((c, i) => el('circle', { cx: c.x, cy: c.y, r: c.r, fill: 'rgba(29,78,216,0.12)',
+      stroke: '#1d4ed8', 'stroke-width': 2.4, 'data-circle': i }, gInk));
     rec(s).strokes.forEach(st => el('polyline', {
       points: st.points.map(p => p[0] + ',' + p[1]).join(' '),
       fill: 'none', stroke: '#1d4ed8', 'stroke-width': 2.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
@@ -536,10 +572,118 @@
     });
   }
 
+  /* ---------- task 3: circles ---------- */
+
+  let armed = 0;          // radius picked in the tray with a plain click, placed by the next click on the map
+  let dragging = null;    // { r, i } while a circle is dragged from the tray (i null) or on the map (i its index)
+
+  // Areas whose centre lies inside at least one circle, saved with the answer so it can be scored.
+  const insideCodes = circles => Object.values(scene.areas)
+    .filter(a => a.anchor && circles.some(c => Math.hypot(a.anchor[0] - c.x, a.anchor[1] - c.y) <= c.r))
+    .map(a => a.code).sort();
+
+  // Save the circles of the screen as its answer, note what happened, and draw again.
+  function saveCircles(s, act, i, c) {
+    const r = rec(s);
+    r.answer = r.circles.map(c => ({ ...c }));
+    r.inside = insideCodes(r.circles);
+    r.events.push({ t: now() - shownAt, act, i, x: c ? c.x : null, y: c ? c.y : null, r: c ? c.r : null });
+    inkRedraw(s);
+    updateTray(s);
+  }
+
+  // The tray shows the three sizes. It is greyed out once three circles are on the map.
+  function updateTray(s) {
+    const full = rec(s).circles.length >= CIRCLE_MAX;
+    document.querySelectorAll('#tray [data-r]').forEach(b => {
+      b.disabled = full;
+      b.classList.toggle('armed', !full && +b.dataset.r === armed);
+    });
+    const left = CIRCLE_MAX - rec(s).circles.length;
+    const note = $('trayNote');
+    if (note) note.textContent = left ? `You can place ${left} more circle${left > 1 ? 's' : ''}.` : 'You have placed three circles.';
+  }
+
+  // Is a page point over the map picture?
+  const overMap = ev => {
+    const box = svg.getBoundingClientRect();
+    return ev.clientX >= box.left && ev.clientX <= box.right && ev.clientY >= box.top && ev.clientY <= box.bottom;
+  };
+
+  // The circle being dragged, drawn on top of the others.
+  function ghost(ev) {
+    const old = gInk.querySelector('[data-ghost]');
+    if (old) old.remove();
+    if (!dragging || !overMap(ev)) return;
+    const p = toMap(ev);
+    el('circle', { cx: p[0], cy: p[1], r: dragging.r, fill: 'rgba(29,78,216,0.18)', stroke: '#1d4ed8',
+      'stroke-width': 2.4, 'stroke-dasharray': '6 4', 'data-ghost': '1' }, gInk);
+  }
+
+  // Start a drag from the tray. A plain click (no move onto the map) picks the size for the next click on the map.
+  function trayDown(ev) {
+    const s = screens[cur];
+    if (!s || s.type !== 'circles' || ev.currentTarget.disabled) return;
+    ev.preventDefault();
+    dragging = { r: +ev.currentTarget.dataset.r, i: null, moved: false };
+  }
+  document.addEventListener('pointermove', ev => {
+    if (!dragging) return;
+    dragging.moved = true;
+    if (dragging.i === null) { ghost(ev); return; }
+    const s = screens[cur];
+    const c = rec(s).circles[dragging.i];
+    const p = toMap(ev);
+    c.x = +p[0].toFixed(1);
+    c.y = +p[1].toFixed(1);
+    inkRedraw(s);
+  });
+  document.addEventListener('pointerup', ev => {
+    if (!dragging) return;
+    const s = screens[cur], d = dragging;
+    dragging = null;
+    ghost(ev);
+    if (!s || s.type !== 'circles') return;
+    if (d.i !== null) {                                        // a circle on the map was moved
+      if (d.moved) saveCircles(s, 'move', d.i, rec(s).circles[d.i]);
+      return;
+    }
+    if (overMap(ev) && rec(s).circles.length < CIRCLE_MAX) {   // dropped from the tray onto the map
+      const p = toMap(ev);
+      const c = { x: +p[0].toFixed(1), y: +p[1].toFixed(1), r: d.r, t: now() - shownAt };
+      rec(s).circles.push(c);
+      armed = 0;
+      saveCircles(s, 'place', rec(s).circles.length - 1, c);
+    } else if (!overMap(ev)) {                                 // a plain click in the tray: pick this size
+      armed = armed === d.r ? 0 : d.r;
+      updateTray(s);
+    }
+  });
+
   // Pen or mouse down: start a line on a drawing screen, or record a click on a click screen.
   svg.addEventListener('pointerdown', ev => {
     const s = screens[cur];
     if (!s) return;
+    if (s.type === 'circles') {
+      const p = toMap(ev), r = rec(s);
+      if (armed && r.circles.length < CIRCLE_MAX) {            // size picked in the tray, now placed here
+        const c = { x: +p[0].toFixed(1), y: +p[1].toFixed(1), r: armed, t: now() - shownAt };
+        r.circles.push(c);
+        armed = 0;
+        saveCircles(s, 'place', r.circles.length - 1, c);
+        return;
+      }
+      // Grab the smallest circle under the pointer, to move it.
+      let pick = null;
+      r.circles.forEach((c, i) => {
+        if (Math.hypot(c.x - p[0], c.y - p[1]) <= c.r && (pick === null || c.r < r.circles[pick].r)) pick = i;
+      });
+      if (pick !== null) {
+        ev.preventDefault();
+        dragging = { r: r.circles[pick].r, i: pick, moved: false };
+      }
+      return;
+    }
     if (s.type === 'draw') {
       svg.setPointerCapture(ev.pointerId);
       stroke = { t0: now() - shownAt, pointerType: ev.pointerType, points: [roundPoint(toMap(ev))] };
@@ -576,20 +720,34 @@
 
   $('undo').onclick = () => {
     const s = screens[cur];
+    if (s.type === 'circles') {
+      const c = rec(s).circles.pop();
+      if (c) saveCircles(s, 'remove', rec(s).circles.length, c);
+      return;
+    }
     rec(s).strokes.pop();
     inkRedraw(s);
   };
   $('clear').onclick = () => {
     const s = screens[cur];
+    if (s.type === 'circles') {
+      if (rec(s).circles.length) { rec(s).circles.length = 0; saveCircles(s, 'clear', null, null); }
+      return;
+    }
     rec(s).strokes.length = 0;
     inkRedraw(s);
   };
 
   /* ---------- question widgets ---------- */
 
+  // The same full-strength land as drawScene, for the small pictures.
+  const fullStrength = svgText => svgText.replace(/<path[^>]*>/g,
+    tag => tag.includes('data-area') ? tag.replace(/fill-opacity="[0-9.]+"/, 'fill-opacity="1"') : tag);
+
   /* A small picture of one of the two maps, for questions 15 and 16. */
   function thumb(kind) {
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(MAP_NAME[kind])}">${SCENES[kind].svg}</svg>`;
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(MAP_NAME[kind])}">`
+      + `<g transform="${VIEW.attr}">${fullStrength(SCENES[kind].svg)}</g></svg>`;
   }
 
   /* Radio buttons for a choice question, or a row of five for the agreement scale. */
@@ -626,6 +784,16 @@
     return '<div class="picks">' + items + '</div>';
   }
 
+  /* End question 1: one row per map, five answers per row. Each row is answered on its own. */
+  function rateGridHtml(s, r) {
+    const head = s.options.map(o => `<th>${esc(o)}</th>`).join('');
+    const rows = s.rows.map(([key, label]) => '<tr><th scope="row">' + esc(label) + '</th>'
+      + s.options.map((o, i) => `<td><input type="radio" name="rate_${key}" data-row="${key}" value="${i}"`
+        + `${r.answer[key] === o ? ' checked' : ''} aria-label="${esc(label)}: ${esc(o)}"></td>`).join('')
+      + '</tr>').join('');
+    return `<table class="rategrid"><thead><tr><th></th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
   /* Write the question side of a screen and connect its answer widgets to the results record. */
   function renderQ(s) {
     const body = $('qBody');
@@ -645,7 +813,7 @@
 
     let num = '';
     if (s.qnum) num = `<div class="qnum">${s.qnum}</div>`;
-    else if (s.q && qNumber[s.q]) num = `<div class="qnum">Question ${qNumber[s.q]}</div>`;
+    else if (s.q && qNumber[s.q]) num = `<div class="qnum">${qNumber[s.q]}</div>`;
     const lead = s.q && T[s.q][2] ? `<p>${esc(T[s.q][2])}</p>` : '';
     let html = num + lead + `<h2>${esc(s.text)}</h2>`;
 
@@ -655,6 +823,19 @@
       html += '<p class="hint">Draw on the map with the pen or the mouse. You can undo or clear your lines.</p>';
     } else if (s.type === 'click') {
       html += '<p class="hint">Click on the map. You can click again to change your answer.</p>';
+    } else if (s.type === 'circles') {
+      // The tray: one button per circle size, drawn at the size it has on the map.
+      const scale = (svg.getBoundingClientRect().width || W) / W;
+      const names = ['Small', 'Medium', 'Large'];
+      const items = CIRCLE_R.map((r, i) => {
+        const px = Math.round(r * scale), box = px * 2 + 8;
+        return `<button type="button" class="tray-item" data-r="${r}" aria-label="${names[i]} circle">`
+          + `<svg width="${box}" height="${box}"><circle cx="${box / 2}" cy="${box / 2}" r="${px}" fill="rgba(29,78,216,0.12)"`
+          + ` stroke="#1d4ed8" stroke-width="2"/></svg><span>${names[i]}</span></button>`;
+      }).join('');
+      html += '<p class="hint">Drag a circle onto the map, or click a circle and then click on the map. '
+        + 'Drag a circle on the map to move it.</p>'
+        + `<div id="tray">${items}</div><p class="hint" id="trayNote"></p>`;
     } else if (s.type === 'text') {
       html += `<textarea id="free" aria-label="Your answer">${esc(r.answer || '')}</textarea>`;
     } else if (s.type === 'rank') {
@@ -662,6 +843,9 @@
       html += rankHtml(r.answer);
     } else if (s.type === 'pickmap') {
       html += pickMapHtml(s.items, r);
+    } else if (s.type === 'rategrid') {
+      r.answer = r.answer || {};
+      html += rateGridHtml(s, r);
     }
     body.innerHTML = html;
 
@@ -672,8 +856,15 @@
     const swap = (i, j) => { [r.answer[i], r.answer[j]] = [r.answer[j], r.answer[i]]; renderQ(s); };
     body.querySelectorAll('[data-up]').forEach(btn => { btn.onclick = () => swap(+btn.dataset.up - 1, +btn.dataset.up); });
     body.querySelectorAll('[data-dn]').forEach(btn => { btn.onclick = () => swap(+btn.dataset.dn + 1, +btn.dataset.dn); });
+    body.querySelectorAll('input[data-row]').forEach(input => {
+      input.onchange = () => { r.answer[input.dataset.row] = s.options[+input.value]; };
+    });
     const freeText = $('free');
     if (freeText) freeText.oninput = () => { r.answer = freeText.value; };
+    if (s.type === 'circles') {
+      body.querySelectorAll('#tray [data-r]').forEach(b => { b.onpointerdown = trayDown; });
+      updateTray(s);
+    }
   }
 
   /* ---------- moving between screens ---------- */
@@ -692,6 +883,7 @@
     cur = Math.max(0, Math.min(screens.length - 1, i));
     const s = screens[cur];
     rec(s).visits += 1;
+    if (zoomed) rec(s).zoomed = true;
     shownAt = now();
 
     $('partName').textContent = s.part;
@@ -718,7 +910,11 @@
     }
     svg.classList.toggle('drawing', s.type === 'draw');
     svg.classList.toggle('clicking', s.type === 'click');
-    $('drawTools').hidden = s.type !== 'draw';
+    svg.classList.toggle('placing', s.type === 'circles');
+    armed = 0;
+    dragging = null;
+    $('drawTools').hidden = s.type !== 'draw' && s.type !== 'circles';
+    $('undo').textContent = s.type === 'circles' ? 'Remove last circle' : 'Undo last line';
     renderQ(s);
 
     $('next').hidden = s.type === 'done';
@@ -754,6 +950,79 @@
     }
   });
 
+  /* ---------- zoom (Nghi, 04/12/2026) ---------- */
+
+  /* Zoom changes the size of the map and of its small areas, so answers given while zoomed are not
+     comparable. The page blocks the zoom it can block (Ctrl with the mouse wheel, which is also a touchpad
+     pinch in Chrome and Edge, Ctrl with + or -, Safari gestures; study.css stops touch-screen pinch).
+     Ctrl+0 is left alone, it is how people undo a zoom. Zoom the page cannot block (the browser menu,
+     Windows Magnifier) is noticed: the page is covered until the zoom is back to normal, and the results
+     file notes it. "Normal" is the zoom when the page was opened, or when the researcher pressed
+     "Use this zoom as normal", because the page cannot tell browser zoom from Windows display scaling. */
+  let baseDpr = window.devicePixelRatio || 1;
+  let zoomed = false;
+  let lastBlock = { kind: null, t: -1e9 };
+  R.zoom = { baseDpr, events: [] };
+
+  // Note a zoom event with the screen on show.
+  const zoomNote = (kind, extra) => {
+    const s = screens[cur];
+    R.zoom.events.push({ t: now(), screen: s ? s.id : null, kind, ...extra });
+  };
+  // Note a blocked zoom, once for a run of the same kind within half a second.
+  const noteBlock = kind => {
+    const t = now();
+    const repeat = lastBlock.kind === kind && t - lastBlock.t < 500;
+    lastBlock = { kind, t };
+    if (!repeat) zoomNote(kind, {});
+  };
+
+  window.addEventListener('wheel', ev => {
+    if (ev.ctrlKey || ev.metaKey) { ev.preventDefault(); noteBlock('blocked-wheel'); }
+  }, { passive: false, capture: true });
+  const ZOOM_KEYS = new Set(['+', '=', '-', '_', 'Add', 'Subtract']);
+  const ZOOM_CODES = new Set(['Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract']);
+  window.addEventListener('keydown', ev => {
+    if ((ev.ctrlKey || ev.metaKey) && (ZOOM_KEYS.has(ev.key) || ZOOM_CODES.has(ev.code))) {
+      ev.preventDefault();
+      noteBlock('blocked-key');
+    }
+  }, { capture: true });
+  ['gesturestart', 'gesturechange'].forEach(type => document.addEventListener(type, ev => {
+    ev.preventDefault();
+    noteBlock('blocked-gesture');
+  }, { passive: false }));
+
+  // The zoom now, compared with normal. scale is the touch or touchpad pinch, which leaves devicePixelRatio alone.
+  function zoomState() {
+    const ratio = (window.devicePixelRatio || 1) / baseDpr;
+    const scale = window.visualViewport ? window.visualViewport.scale : 1;
+    return { ratio: +ratio.toFixed(3), scale: +scale.toFixed(3), off: Math.abs(ratio - 1) > 0.02 || scale > 1.02 };
+  }
+
+  // Cover the page when the zoom is off, uncover it when it is back, and note both.
+  function checkZoom() {
+    const z = zoomState();
+    $('zoomInfo').textContent = `Zoom: ${Math.round(z.ratio * 100)}% of normal` + (z.scale > 1.02 ? `, pinch ${z.scale}x` : '');
+    if (z.off === zoomed) return;
+    zoomed = z.off;
+    $('zoomCover').hidden = !zoomed;
+    zoomNote(zoomed ? 'changed' : 'restored', { ratio: z.ratio, scale: z.scale });
+    const s = screens[cur];
+    if (zoomed && s) rec(s).zoomed = true;
+  }
+  window.addEventListener('resize', checkZoom);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', checkZoom);
+  setInterval(checkZoom, 500);
+
+  // Researcher: take the zoom now as normal, for example when the study computer uses display scaling.
+  $('zoomReset').onclick = () => {
+    baseDpr = window.devicePixelRatio || 1;
+    R.zoom.baseDpr = baseDpr;
+    zoomNote('reset-normal', { dpr: baseDpr });
+    checkZoom();
+  };
+
   /* ---------- researcher bar (?researcher=1) ---------- */
 
   const jump = $('jump');
@@ -766,6 +1035,13 @@
   jump.onchange = () => show(screens.findIndex(s => s.id === jump.value));
   $('pcode').oninput = () => { R.participant = $('pcode').value.trim(); };
   $('hideBar').onclick = () => { $('researcher').hidden = true; };
+  // Changing the group reloads the page with the new order, so do it before the participant starts.
+  const groupSel = $('group');
+  for (let g = 1; g <= 8; g++) groupSel.add(new Option('Group ' + g, String(g), false, g === GROUP));
+  groupSel.onchange = () => {
+    params.set('group', groupSel.value);
+    location.search = params.toString();
+  };
   if (params.get('researcher') === '1') $('researcher').hidden = false;
 
   /* ---------- start ---------- */
