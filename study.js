@@ -73,7 +73,8 @@
   const LENS_R = CFG.lensRadius || 10;        // Way 2 circle radius, in map units
   const CIRCLE_R = [30, 50, 80];              // task 3 circle radii (small, medium, large), in map units
   const CIRCLE_MAX = 3;                       // task 3: at most this many circles
-  const LIST_DELAY_MS = 120;                  // the Way 2 list updates after the mouse rests this long
+  const LIST_DELAY_MS = 120;                  // Way 2: after a fast move the list updates once the mouse rests this long
+  const LIST_FAST_PX_MS = 1.0;                // Way 2: a move faster than this (page px per ms) counts as a fast move
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const params = new URLSearchParams(location.search);
 
@@ -124,7 +125,7 @@
 
   const P1_INTRO = [
     'You will see the same data on two maps, one map at a time. Each map shows the areas of one country. '
-      + 'The colour of an area shows if its cancer rate is higher or lower than the average of all areas. '
+      + 'The colour of an area shows if its index value is higher or lower than the average of all areas. '
       + 'We will not ask about your own health.',
     'In this part each map is a still picture. To answer, you pick one of the answers, click on the map, '
       + 'or place circles on the map. '
@@ -421,7 +422,7 @@
     const pct = v => ((v - lo) / (hi - lo) * 100).toFixed(2) + '%';
     const gradient = 'linear-gradient(to right,' + stops.map(([v, c]) => `${c} ${pct(v)}`).join(',') + ')';
     let html = '<div class="ckey">'
-      + '<div>Colour: cancer rate compared with the average of all areas</div>'
+      + '<div>Colour: index value compared with the average of all areas</div>'
       + `<div class="bar" style="background:${gradient}"></div>`
       + '<div class="ticks">'
       + `<span style="left:0;transform:none">${lo.toFixed(2)}</span>`
@@ -456,10 +457,16 @@
   let lastFocus = null;     // Way 1: code of the area or dot pointed at last
   let lastSample = 0;       // Way 2: time the circle position was last recorded
   let listTimer = null;     // Way 2: pending update of the list
+  let lensKey = null;       // Way 2: codes of the areas in the circle last drawn, joined, so work is done only when they change
+  let lensCircle = null;    // Way 2: the dashed circle, moved on each mouse move instead of drawn again
+  let lensLines = null;     // Way 2: group holding the lines from picked dots to their places (necklace)
+  let lastMove = null;      // Way 2: [time, x, y] of the last mouse move, to tell a fast move from a slow one
+  let way1Code = null;      // Way 1: code drawn last, so the outline is drawn again only when it changes
 
   /* Remove every highlight and the tooltip, and make all dots bright again. */
   function clearHi() {
     gHi.innerHTML = '';
+    lensKey = null; lensCircle = null; lensLines = null; way1Code = null;
     tip.hidden = true;
     if (sceneKind === 'necklace') {
       gBase.querySelectorAll('circle[data-bead]').forEach(c => c.removeAttribute('style'));
@@ -483,7 +490,9 @@
   function way1(ev) {
     const p = toMap(ev);
     const code = (sceneKind === 'necklace' && beadAt(p)) || areaAt(ev);
+    if (code && code === way1Code) { showTip(ev, scene.areas[code]); return; }   // same area: only move the tooltip
     gHi.innerHTML = '';
+    way1Code = code;
     if (!code) { tip.hidden = true; noteFocus(null); return; }
     const a = scene.areas[code];
     if (sceneKind === 'necklace') {
@@ -518,9 +527,16 @@
      The circle position and how many areas it holds are recorded every 200 ms. */
   function way2(ev) {
     const p = toMap(ev);
-    gHi.innerHTML = '';
-    el('circle', { cx: p[0], cy: p[1], r: LENS_R, fill: 'rgba(15,23,42,0.04)', stroke: '#111827', 'stroke-width': 1.4,
-      'stroke-dasharray': '4 3', 'data-way2': 'circle' }, gHi);
+    // The circle is made once and then only moved, so a mouse move does not rebuild the highlight layer.
+    if (!lensCircle || lensCircle.parentNode !== gHi) {
+      gHi.innerHTML = '';
+      lensLines = el('g', {}, gHi);
+      lensCircle = el('circle', { r: LENS_R, fill: 'rgba(15,23,42,0.04)', stroke: '#111827', 'stroke-width': 1.4,
+        'stroke-dasharray': '4 3', 'data-way2': 'circle' }, gHi);
+      lensKey = null;
+    }
+    lensCircle.setAttribute('cx', p[0]);
+    lensCircle.setAttribute('cy', p[1]);
 
     // Areas in the circle, highest rate first, areas with no data last, ties by name.
     const rate = a => a.sir == null ? -1 : a.sir;
@@ -528,23 +544,39 @@
       .filter(a => a.anchor && Math.hypot(a.anchor[0] - p[0], a.anchor[1] - p[1]) <= LENS_R)
       .sort((x, y) => rate(y) - rate(x) || x.code.localeCompare(y.code));
 
-    if (sceneKind === 'necklace') {
-      const pickedCodes = new Set(picked.map(a => a.code));
-      gBase.querySelectorAll('circle[data-bead]').forEach(c => {
-        c.style.opacity = pickedCodes.has(c.dataset.code) ? '1' : '0.15';
-      });
-      picked.forEach(a => {
-        const b = scene.beads[a.code];
-        el('line', { x1: b.x, y1: b.y, x2: a.anchor[0], y2: a.anchor[1], stroke: '#334155', 'stroke-width': 0.9,
-          opacity: 0.8, 'data-way2': 'line' }, gHi);
-      });
+    // How fast the mouse moves, in page pixels per ms.
+    const tm = now();
+    const speed = lastMove && tm > lastMove[0]
+      ? Math.hypot(ev.clientX - lastMove[1], ev.clientY - lastMove[2]) / (tm - lastMove[0]) : 0;
+    lastMove = [tm, ev.clientX, ev.clientY];
+
+    const key = picked.map(a => a.code).join(',');
+    if (key !== lensKey) {
+      lensKey = key;
+      if (sceneKind === 'necklace') {
+        const pickedCodes = new Set(picked.map(a => a.code));
+        gBase.querySelectorAll('circle[data-bead]').forEach(c => {
+          c.style.opacity = pickedCodes.has(c.dataset.code) ? '1' : '0.15';
+        });
+        lensLines.innerHTML = '';
+        picked.forEach(a => {
+          const b = scene.beads[a.code];
+          el('line', { x1: b.x, y1: b.y, x2: a.anchor[0], y2: a.anchor[1], stroke: '#334155', 'stroke-width': 0.9,
+            opacity: 0.8, 'data-way2': 'line' }, lensLines);
+        });
+      }
+      // The list follows the circle at once while the mouse moves at reading speed. After a fast move
+      // (for example a quick move from the map to the list) it waits until the mouse rests, so the list is kept.
+      clearTimeout(listTimer);
+      if (speed < LIST_FAST_PX_MS) showLensList(picked);
+      else listTimer = setTimeout(() => { listTimer = null; showLensList(picked); }, LIST_DELAY_MS);
+    } else if (listTimer && speed < LIST_FAST_PX_MS) {
+      // Same areas, but the mouse has slowed down: show the waiting list now.
+      clearTimeout(listTimer); listTimer = null;
+      showLensList(picked);
     }
 
-    // The list waits until the mouse rests, so a quick move from the map to the list keeps it.
-    clearTimeout(listTimer);
-    listTimer = setTimeout(() => showLensList(picked), LIST_DELAY_MS);
-
-    const t = now();
+    const t = tm;
     if (t - lastSample > 200) {
       lastSample = t;
       const s = screens[cur];
